@@ -22,7 +22,8 @@ type Filter interface {
 }
 
 // Walk walks root and sends regular file paths to files.
-// Symlinks are skipped. The caller owns files (Walk does not close it).
+// Symlinks below root are skipped; a symlinked root itself is followed.
+// The caller owns files (Walk does not close it).
 // Walk stops early if ctx is cancelled.
 //
 // onError is optional. When WalkDir reports an entry error (e.g. permission
@@ -52,7 +53,15 @@ func Walk(ctx context.Context, root string, filter Filter, files chan<- string, 
 		}
 	}
 
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+	// WalkDir Lstats root, so it never enters a symlinked root directory.
+	// A trailing separator resolves the link; child paths still read
+	// "link/…" because WalkDir builds them with filepath.Join.
+	walkRoot := root
+	if isSymlink(root) {
+		walkRoot = root + string(filepath.Separator)
+	}
+
+	err = filepath.WalkDir(walkRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			// Unreadable entry: report (optional) and keep going.
 			if onError != nil {
@@ -78,7 +87,7 @@ func Walk(ctx context.Context, root string, filter Filter, files chan<- string, 
 
 		if d.IsDir() {
 			// Never prune the walk root by basename defaults (e.g. root named "bin").
-			if path != root && filter.SkipDir(path, d.Name()) {
+			if path != walkRoot && filter.SkipDir(path, d.Name()) {
 				return fs.SkipDir
 			}
 			return nil
@@ -102,4 +111,10 @@ func Walk(ctx context.Context, root string, filter Filter, files chan<- string, 
 		return fmt.Errorf("walker: walk: %w", err)
 	}
 	return nil
+}
+
+// isSymlink reports whether path itself (not its target) is a symbolic link.
+func isSymlink(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode()&fs.ModeSymlink != 0
 }

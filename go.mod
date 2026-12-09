@@ -1,4 +1,4 @@
-module github.com/nick/fsearch
+module github.com/rikiisworking/fsearch
 
 go 1.25.0
 

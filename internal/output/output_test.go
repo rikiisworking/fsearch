@@ -8,7 +8,7 @@ import (
 
 	"github.com/fatih/color"
 
-	"github.com/nick/fsearch/internal/searcher"
+	"github.com/rikiisworking/fsearch/internal/searcher"
 )
 
 func TestWriteMatchNoContext(t *testing.T) {
@@ -18,7 +18,8 @@ func TestWriteMatchNoContext(t *testing.T) {
 		Line:    3,
 		Content: "TODO fix me",
 	}
-	if err := WriteMatch(&buf, m); err != nil {
+	p := &Printer{NoColor: true}
+	if err := p.WriteMatch(&buf, m); err != nil {
 		t.Fatalf("WriteMatch: %v", err)
 	}
 	want := "main.go:3:TODO fix me\n"

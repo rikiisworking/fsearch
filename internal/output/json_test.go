@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nick/fsearch/internal/searcher"
+	"github.com/rikiisworking/fsearch/internal/searcher"
 )
 
 func TestJSONPrinterNoContext(t *testing.T) {

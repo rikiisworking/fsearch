@@ -57,7 +57,7 @@ go build -o bin/fsearch ./cmd/fsearch
 | You have… | Do this |
 |-----------|---------|
 | Linux + clone | `make install` → `~/.local/bin` (+ PATH helper) |
-| Any OS + Go module | `go install github.com/nick/fsearch/cmd/fsearch@latest` |
+| Any OS + Go module | `go install github.com/rikiisworking/fsearch/cmd/fsearch@latest` |
 | Built binary only | Copy to a dir on `PATH` (e.g. `~/.local/bin`) |
 | macOS (zsh) | Prefer `go install`; put Go bin on `PATH` in `~/.zshrc` if needed |
 | Windows | `go install` or `go build -o fsearch.exe .\cmd\fsearch` |
@@ -67,7 +67,7 @@ go build -o bin/fsearch ./cmd/fsearch
 #### From module (no clone)
 
 ```bash
-go install github.com/nick/fsearch/cmd/fsearch@latest
+go install github.com/rikiisworking/fsearch/cmd/fsearch@latest
 ```
 
 Ensure the install directory is on your `PATH`:
@@ -113,7 +113,7 @@ cp bin/fsearch ~/.local/bin/
 The binary is normal Go — build or install with the Go toolchain. Prefer `go install` (works with bash or zsh):
 
 ```bash
-go install github.com/nick/fsearch/cmd/fsearch@latest
+go install github.com/rikiisworking/fsearch/cmd/fsearch@latest
 
 # Put Go's bin dir on PATH if needed (GOBIN if set, else GOPATH/bin)
 export PATH="$(go env GOPATH)/bin:$PATH"
@@ -138,7 +138,7 @@ Note: `make install` may work if Make, bash, and Go are available, but its PATH 
 Not a first-class target, but you can install with Go (PowerShell or cmd):
 
 ```powershell
-go install github.com/nick/fsearch/cmd/fsearch@latest
+go install github.com/rikiisworking/fsearch/cmd/fsearch@latest
 ```
 
 Ensure Go’s bin directory is on your user `PATH` (typically `%USERPROFILE%\go\bin`, or the path from `go env GOPATH` + `\bin`, or `go env GOBIN` if set). Then open a new terminal and run:
@@ -339,7 +339,7 @@ fsearch/
 |---------|------|
 | `cmd/fsearch` | Parses CLI args/flags, wires options, streams matches to stdout |
 | `internal/searcher` | Coordinates workers; opens files and finds keyword/regex hits by line |
-| `internal/walker` | Walks the tree (skips symlinks); yields regular file paths |
+| `internal/walker` | Walks the tree (skips symlinks below the root; a symlinked root is followed); yields regular file paths |
 | `internal/ignore` | Default dir skips (`.git`, `node_modules`, …) + `--ext` / `--ignore` |
 | `internal/output` | Formats hits (context, colors, regex highlight, NDJSON) |
 

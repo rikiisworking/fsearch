@@ -12,7 +12,7 @@ import (
 
 	"github.com/fatih/color"
 
-	"github.com/nick/fsearch/internal/searcher"
+	"github.com/rikiisworking/fsearch/internal/searcher"
 )
 
 // Shared color instances (hot path: many lines). EnableColor so Sprint paints
@@ -90,10 +90,6 @@ type Printer struct {
 // When color is enabled: path is magenta, line number is green, and keyword
 // occurrences on the hit line are bold red. Context lines are not keyword-highlighted.
 func (p *Printer) WriteMatch(w io.Writer, m searcher.Match) error {
-	if p == nil {
-		p = &Printer{NoColor: true}
-	}
-
 	hasContext := len(m.Before) > 0 || len(m.After) > 0
 	if !hasContext {
 		if err := p.flushPending(w); err != nil {
@@ -119,9 +115,6 @@ func (p *Printer) WriteMatch(w io.Writer, m searcher.Match) error {
 
 // Flush writes any buffered context group. Call after the last WriteMatch.
 func (p *Printer) Flush(w io.Writer) error {
-	if p == nil {
-		return nil
-	}
 	return p.flushPending(w)
 }
 
@@ -133,7 +126,11 @@ func blockEnd(m searcher.Match) int {
 	return m.Line + len(m.After)
 }
 
+// pendingEnd returns the last line covered by any block in pending (0 if empty).
 func pendingEnd(pending []searcher.Match) int {
+	if len(pending) == 0 {
+		return 0
+	}
 	end := blockEnd(pending[0])
 	for _, m := range pending[1:] {
 		if e := blockEnd(m); e > end {
@@ -242,7 +239,7 @@ func (p *Printer) colorLine(lineNo int, isContext bool) string {
 // highlightContent wraps keyword/regex occurrences in bold red when color is enabled.
 // When color is off, returns content unchanged.
 func (p *Printer) highlightContent(content string) string {
-	if p == nil || !p.useColor() {
+	if !p.useColor() {
 		return content
 	}
 	if p.Regex != nil {
@@ -362,15 +359,4 @@ func lowerWithOrigMap(s string) (lower string, origStart, origEnd []int) {
 		i += size
 	}
 	return b.String(), origStart, origEnd
-}
-
-// WriteMatch prints one hit using a plain (no-color) Printer.
-// Prefer constructing a Printer when formatting many matches.
-// Always Flushes so context matches are not left buffered.
-func WriteMatch(w io.Writer, m searcher.Match) error {
-	p := &Printer{NoColor: true}
-	if err := p.WriteMatch(w, m); err != nil {
-		return err
-	}
-	return p.Flush(w)
 }

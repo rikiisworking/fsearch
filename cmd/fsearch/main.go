@@ -13,8 +13,8 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/nick/fsearch/internal/output"
-	"github.com/nick/fsearch/internal/searcher"
+	"github.com/rikiisworking/fsearch/internal/output"
+	"github.com/rikiisworking/fsearch/internal/searcher"
 )
 
 func main() {

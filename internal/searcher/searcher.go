@@ -16,8 +16,8 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/nick/fsearch/internal/ignore"
-	"github.com/nick/fsearch/internal/walker"
+	"github.com/rikiisworking/fsearch/internal/ignore"
+	"github.com/rikiisworking/fsearch/internal/walker"
 )
 
 const (
@@ -118,7 +118,8 @@ func Search(ctx context.Context, opts Options, results chan<- Match) error {
 
 	filter := ignore.New(opts.AllowedExts, opts.SkipPatterns)
 	// Load root .gitignore when present (missing file is not an error).
-	if !opts.NoGitignore {
+	// Only directory roots have one; a file root would give "file/.gitignore".
+	if !opts.NoGitignore && isDir(opts.Root) {
 		giPath := filepath.Join(opts.Root, ".gitignore")
 		if gi, err := ignore.LoadGitignoreFile(giPath); err != nil {
 			// Non-missing I/O failure: surface via OnError if set, else ignore quietly.
@@ -181,6 +182,12 @@ func Search(ctx context.Context, opts Options, results chan<- Match) error {
 	}
 
 	return g.Wait()
+}
+
+// isDir reports whether path exists and is a directory.
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // SearchFile scans path for keyword (or regex) matches.

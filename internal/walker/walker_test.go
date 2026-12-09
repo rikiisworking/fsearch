@@ -8,7 +8,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/nick/fsearch/internal/ignore"
+	"github.com/rikiisworking/fsearch/internal/ignore"
 )
 
 func TestWalk(t *testing.T) {
@@ -253,6 +253,43 @@ func TestWalkRootNotPrunedByBasename(t *testing.T) {
 	want := filepath.Join(root, "main.go")
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("got %v, want [%q]", got, want)
+	}
+}
+
+func TestWalkSymlinkedRoot(t *testing.T) {
+	// A root that is a symlink to a directory must be walked (symlinks below
+	// root are still skipped). The link is named "bin" so the root must also
+	// escape default basename pruning.
+	realDir := filepath.Join(t.TempDir(), "real")
+	mustWrite(t, filepath.Join(realDir, "a.go"), "package a")
+	mustWrite(t, filepath.Join(realDir, "sub", "b.go"), "package sub")
+	link := filepath.Join(t.TempDir(), "bin")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Skipf("Symlink unsupported: %v", err)
+	}
+	want := []string{
+		filepath.Join(link, "a.go"),
+		filepath.Join(link, "sub", "b.go"),
+	}
+
+	tests := []struct {
+		name string
+		root string
+	}{
+		{name: "bare link", root: link},
+		{name: "trailing separator", root: link + string(filepath.Separator)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := collectWalk(context.Background(), tt.root, ignore.New([]string{"go"}, nil))
+			if err != nil {
+				t.Fatalf("Walk: %v", err)
+			}
+			sort.Strings(got)
+			if !equalStrings(got, want) {
+				t.Fatalf("got %v, want %v", got, want)
+			}
+		})
 	}
 }
 

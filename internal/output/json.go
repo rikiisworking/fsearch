@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/nick/fsearch/internal/searcher"
+	"github.com/rikiisworking/fsearch/internal/searcher"
 )
 
 // jsonMatch is the NDJSON shape for one search hit.

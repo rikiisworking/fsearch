@@ -347,6 +347,29 @@ func TestSearchGitignore(t *testing.T) {
 	}
 }
 
+func TestSearchSingleFileRoot(t *testing.T) {
+	// A file root has no .gitignore to load: it must search cleanly,
+	// without reporting a spurious OnError for "file/.gitignore".
+	path := filepath.Join(t.TempDir(), "a.go")
+	mustWrite(t, path, "package a\n// TODO one\n")
+
+	var errPaths []string
+	got, err := collectSearch(context.Background(), Options{
+		Root:    path,
+		Keyword: "TODO",
+		OnError: func(p string, _ error) { errPaths = append(errPaths, p) },
+	})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(got) != 1 {
+		t.Errorf("got %d matches, want 1: %+v", len(got), got)
+	}
+	if len(errPaths) != 0 {
+		t.Errorf("OnError paths = %v, want none", errPaths)
+	}
+}
+
 func TestSearchNoGitignore(t *testing.T) {
 	// NoGitignore should search paths that .gitignore would hide.
 	root := t.TempDir()

@@ -38,12 +38,12 @@ func (p *JSONPrinter) WriteMatch(w io.Writer, m searcher.Match) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(obj); err != nil {
-		return fmt.Errorf("output: write json match: %w", err)
+		return fmt.Errorf("write output: %w", err)
 	}
 	return nil
 }
 
 // Flush is a no-op for JSONPrinter (no buffered groups).
-func (p *JSONPrinter) Flush(w io.Writer) error {
+func (p *JSONPrinter) Flush(io.Writer) error {
 	return nil
 }

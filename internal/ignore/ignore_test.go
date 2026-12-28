@@ -1,9 +1,6 @@
 package ignore
 
-import (
-	"path/filepath"
-	"testing"
-)
+import "testing"
 
 func TestSkipDirDefaults(t *testing.T) {
 	// No custom patterns — only built-in defaultSkipDirs.
@@ -126,25 +123,32 @@ func TestIncludeFile(t *testing.T) {
 	}
 }
 
-func TestMatcherGitignore(t *testing.T) {
-	root := t.TempDir()
-	m := New([]string{"go"}, nil)
-	m.SetGitignore(root, NewGitignore(ParseGitignore("*.log\nsecret/\n")))
-
-	// Absolute paths as walker would pass.
-	logPath := filepath.Join(root, "debug.log")
-	if m.IncludeFile(logPath) {
-		t.Errorf("IncludeFile(%q) = true, want false (gitignore *.log)", logPath)
+func TestKeepDefaultDirs(t *testing.T) {
+	m := New(nil, []string{"custom"})
+	m.KeepDefaultDirs()
+	for name, want := range map[string]bool{
+		"node_modules": false,
+		"build":        false,
+		".git":         true, // never useful to search
+		"custom":       true, // --ignore still applies
+	} {
+		if got := m.SkipDir(name, name); got != want {
+			t.Errorf("SkipDir(%q) = %v, want %v", name, got, want)
+		}
 	}
+}
 
-	// Dir-only rule prunes the directory (children never walked).
-	secretDir := filepath.Join(root, "secret")
-	if !m.SkipDir(secretDir, "secret") {
-		t.Errorf("SkipDir(secret) = false, want true")
+func TestGitFileIsSkipped(t *testing.T) {
+	// In a worktree or submodule, .git is a file.
+	if New(nil, nil).IncludeFile("wt/.git") {
+		t.Error("IncludeFile(.git) = true, want false")
 	}
+}
 
-	okGo := filepath.Join(root, "main.go")
-	if !m.IncludeFile(okGo) {
-		t.Errorf("IncludeFile(%q) = false, want true", okGo)
+func TestExtensionSpellings(t *testing.T) {
+	for _, ext := range []string{"md", ".md", "*.md", "MD"} {
+		if !New([]string{ext}, nil).IncludeFile("README.md") {
+			t.Errorf("--ext %q does not include README.md", ext)
+		}
 	}
 }

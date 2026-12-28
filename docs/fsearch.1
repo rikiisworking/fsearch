@@ -1,132 +1,137 @@
 .\" Man page for fsearch (section 1)
-.TH FSEARCH 1 "July 2026" "fsearch" "User Commands"
+.TH FSEARCH 1 "December 2026" "fsearch" "User Commands"
 .SH NAME
 fsearch \- fast recursive file content search
 .SH SYNOPSIS
 .B fsearch
+.RI [ flags ]
 .I keyword
 .RI [ path ]
-.RI [ flags ]
 .SH DESCRIPTION
 .B fsearch
-searches for a keyword inside file contents under a path (recursively,
-including child directories). The default path is the current directory
-.RB ( . ).
+searches file contents for a keyword under
+.IR path ,
+recursively. The default path is the current directory.
 .PP
-Matching is case-sensitive by default; use
-.B \-i
-/
-.B \-\-ignore-case
-to ignore case. With
-.B \-e
-/
-.BR \-\-regex ,
-the keyword is treated as a Go RE2 regular expression.
+Matching is by line and case-sensitive. Each hit is printed as
+.IR path : line : content .
+On a terminal the parts are colored and a progress line is shown on stderr.
+Hits from one file stay together and in order; the order of files can change
+from run to run.
 .PP
-Output is grep-style
-.RB ( path:line:content ).
-On a TTY, path, line number, and keyword (or regex span) are colored; use
-.B \-\-no-color
-or a pipe to disable. Context lines
-.RB ( \-C )
-coalesce like grep when adjacent or overlapping on the same file.
-.PP
-.B \-\-json
-emits one NDJSON object per match on stdout (no ANSI). Progress (files and
-matches) is shown on stderr when it is a TTY (not with
-.BR \-\-json );
-use
-.B \-\-no-progress
-to disable.
-.PP
-Root
+These are skipped: binary files (a NUL byte in the first 8 KiB), symbolic links,
+files that
 .B .gitignore
-is loaded when present (root file only; MVP rule subset). Built-in directory
-skips (for example
-.BR .git ,
-.BR node_modules )
-always apply. Unreadable paths are skipped with a warning on stderr.
+excludes, and common dependency and build directories such as
+.BR node_modules ,
+.B vendor
+and
+.BR build .
+A path given on the command line is searched even if its name is on that list.
+.PP
+.B .gitignore
+files are read from the search path, the directories below it, and its parent
+directories up to the enclosing git repository.
+.PP
+If
+.I keyword
+starts with a dash, put
+.B \-\-
+in front of it.
 .SH OPTIONS
 .TP
-.BI \-C ", " \-\-context " N"
-Print
-.I N
-lines of context before and after each match.
-.TP
-.BI \-\-ext " list"
-Comma-separated file extensions to include (for example
-.BR go,md ).
-Empty means all extensions.
-.TP
-.BR \-h ", " \-\-help
-Show help and exit.
-.TP
-.BI \-\-ignore " pattern"
-Skip basenames matching
-.I pattern
-(exact or glob). Repeatable.
-.TP
-.BR \-i ", " \-\-ignore-case
-Case-insensitive search.
-.TP
-.B \-\-json
-Emit one NDJSON object per match on stdout.
-.TP
-.B \-\-no-color
-Disable colored output.
-.TP
-.B \-\-no-gitignore
-Do not load root
-.BR .gitignore .
-.TP
-.B \-\-no-progress
-Disable the progress indicator on stderr.
+.BR \-i ", " \-\-ignore\-case
+Match without regard to case, using Unicode case folding.
 .TP
 .BR \-e ", " \-\-regex
 Treat
 .I keyword
-as a Go RE2 regular expression.
+as a regular expression in Go RE2 syntax.
+.TP
+.BI \-C " N" "\fR, \fP" \-\-context " N"
+Show
+.I N
+lines before and after each match.
+.TP
+.BI \-\-ext " list"
+Search only files with these comma-separated extensions, for example
+.BR go,md .
+.TP
+.BI \-\-ignore " glob"
+Skip files and directories whose name matches
+.IR glob .
+Repeatable, and one value can hold several globs separated by commas.
+A glob is matched against names, so it cannot contain a slash.
+.TP
+.B \-\-no\-gitignore
+Do not use
+.B .gitignore
+files.
+.TP
+.B \-\-no\-ignore
+Do not use
+.B .gitignore
+files or the built-in skip list. Version control directories such as
+.B .git
+and
+.B \-\-ignore
+globs are still skipped.
+.TP
+.B \-\-json
+Print one JSON object per match, with the keys
+.BR path ,
+.BR line ,
+.BR content ,
+and, with
+.BR \-C ,
+.B before
+and
+.BR after .
+.TP
+.B \-\-no\-color
+Disable colors.
+.TP
+.B \-\-no\-progress
+Disable the progress line on stderr.
 .TP
 .BI \-\-workers " N"
-Number of concurrent file-search workers.
+Search
+.I N
+files at a time. The default, 0, means the number of CPUs. The maximum is 1024.
+.TP
+.BR \-h ", " \-\-help
+Show help.
+.TP
+.BR \-v ", " \-\-version
+Show the version.
+.SH EXIT STATUS
+.TP
 .B 0
-means
-.BR NumCPU
-(default).
+At least one match was found.
+.TP
+.B 1
+No match was found.
+.TP
+.B 2
+An error stopped the search, or a file could not be read. An unreadable file is
+skipped with a warning, and matches from other files are still printed.
+.TP
+.B 130
+Interrupted with Ctrl+C.
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+Disables colors when set.
 .SH EXAMPLES
-.SS Basics
 .EX
-fsearch "TODO" .
-fsearch "TODO" . --ext go,md -C 1 -i
+fsearch TODO
+fsearch todo ./internal \-i
+fsearch TODO . \-\-ext go,md \-C 2
+fsearch \(aqTODO|FIXME\(aq . \-e
+fsearch TODO . \-\-json | jq .path
 .EE
-.SS Filter files
-.EX
-fsearch "TODO" . --ext go,md
-fsearch "FIXME" ./internal --ignore vendor
-fsearch "TODO" . --no-gitignore
-.EE
-.SS Match options
-.EX
-fsearch "todo" . -i
-fsearch "TODO" . -C 2
-fsearch 'TODO|FIXME' . -e
-fsearch 'todo' . -e -i
-.EE
-.SS Output & speed
-.EX
-fsearch "TODO" . --no-color
-fsearch "TODO" . --json
-fsearch "TODO" . --no-progress
-fsearch "TODO" . --workers 4
-.EE
-.SH NOTES
-.I keyword
-must be non-empty (whitespace-only is rejected).
-.PP
-The primary supported platform is Linux;
-macOS and Windows builds via Go are best-effort (see the project README).
 .SH SEE ALSO
-Project README (Quick start, install, limitations) and
-.BR fsearch " --help" .
-.SH AUTHOR
-fsearch contributors.
+.BR grep (1),
+.BR gitignore (5)
+.PP
+https://github.com/rikiisworking/fsearch

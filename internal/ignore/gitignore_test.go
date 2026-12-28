@@ -14,8 +14,6 @@ func TestParseGitignore(t *testing.T) {
 /build
 logs/
 !important.log
-
-  # spaced comment
 `
 
 	got := ParseGitignore(content)
@@ -26,6 +24,13 @@ logs/
 		{Pattern: "important.log", Negate: true},
 	}
 	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ParseGitignore() = %#v, want %#v", got, want)
+	}
+}
+
+func TestParseGitignoreByteOrderMark(t *testing.T) {
+	got := ParseGitignore("\ufeffsecret.txt\n")
+	if want := []Rule{{Pattern: "secret.txt"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("ParseGitignore() = %#v, want %#v", got, want)
 	}
 }
@@ -48,6 +53,12 @@ func TestParseGitignoreLine(t *testing.T) {
 		{"anchored dir", "/out/", true, Rule{Pattern: "out", Anchored: true, DirOnly: true}},
 		{"bang only", "!", false, Rule{}},
 		{"slash only", "/", false, Rule{}},
+		{"crlf line ending", "foo\r", true, Rule{Pattern: "foo"}},
+		{"trailing spaces dropped", "foo  ", true, Rule{Pattern: "foo"}},
+		{"escaped trailing space kept", `foo\ `, true, Rule{Pattern: `foo\ `}},
+		{"leading space kept", " foo", true, Rule{Pattern: " foo"}},
+		{"escaped hash", `\#foo`, true, Rule{Pattern: `\#foo`}},
+		{"negated class", "[!a]b", true, Rule{Pattern: "[^a]b"}},
 	}
 
 	for _, tt := range tests {
@@ -80,7 +91,7 @@ func TestRuleMatch(t *testing.T) {
 
 		{"anchored hit", Rule{Pattern: "build", Anchored: true}, "build", true, true},
 		{"anchored miss nested", Rule{Pattern: "build", Anchored: true}, "pkg/build", true, false},
-		{"anchored prefix child", Rule{Pattern: "build", Anchored: true}, "build/x.go", false, true},
+		{"child of ignored dir is left to the walk", Rule{Pattern: "build", Anchored: true}, "build/x.go", false, false},
 
 		{"dir only on file", Rule{Pattern: "tmp", DirOnly: true}, "tmp", false, false},
 		{"dir only on dir", Rule{Pattern: "tmp", DirOnly: true}, "tmp", true, true},
@@ -89,6 +100,16 @@ func TestRuleMatch(t *testing.T) {
 		{"slash pattern miss", Rule{Pattern: "a/b"}, "a/c", false, false},
 
 		{"empty path", Rule{Pattern: "x"}, "", false, false},
+
+		{"star stays in one element", Rule{Pattern: "a/*"}, "a/b/c", false, false},
+		{"leading ** at top", Rule{Pattern: "**/foo"}, "foo", false, true},
+		{"leading ** deep", Rule{Pattern: "**/foo/bar"}, "x/y/foo/bar", false, true},
+		{"trailing ** inside", Rule{Pattern: "foo/**"}, "foo/a/b", false, true},
+		{"trailing ** not the dir itself", Rule{Pattern: "foo/**"}, "foo", true, false},
+		{"middle ** matches zero", Rule{Pattern: "a/**/b"}, "a/b", false, true},
+		{"middle ** matches many", Rule{Pattern: "a/**/b"}, "a/x/y/b", false, true},
+		{"middle ** miss", Rule{Pattern: "a/**/b"}, "a/x/c", false, false},
+		{"malformed matches nothing", Rule{Pattern: "[a"}, "a", false, false},
 	}
 
 	for _, tt := range tests {
@@ -182,43 +203,5 @@ func TestLoadGitignoreFileMissing(t *testing.T) {
 	}
 	if g != nil {
 		t.Fatalf("missing file want nil Gitignore, got %#v", g)
-	}
-}
-
-// TestMVPDocumentedSemantics pins the root-.gitignore MVP claims from README.
-// Not full git parity — only what we document and implement.
-func TestMVPDocumentedSemantics(t *testing.T) {
-	g := NewGitignore(ParseGitignore(`
-# comments and blanks ignored
-
-*.o
-/build
-logs/
-!keep.o
-`))
-
-	tests := []struct {
-		name  string
-		path  string
-		isDir bool
-		want  bool // true = ignored
-	}{
-		{"glob any component", "src/a.o", false, true},
-		{"glob root file", "a.o", false, true},
-		{"anchored root hit", "build", true, true},
-		{"anchored nested miss", "pkg/build", true, false},
-		{"anchored child via prefix", "build/x.go", false, true},
-		{"dir only skips file named logs", "logs", false, false},
-		{"dir only matches dir", "logs", true, true},
-		{"dir only nested component", "src/logs", true, true},
-		{"negate last wins", "keep.o", false, false},
-		{"unrelated not ignored", "readme.md", false, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := g.Match(tt.path, tt.isDir); got != tt.want {
-				t.Errorf("Match(%q, isDir=%v) ignored=%v, want %v", tt.path, tt.isDir, got, tt.want)
-			}
-		})
 	}
 }

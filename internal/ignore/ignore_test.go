@@ -137,3 +137,18 @@ func TestKeepDefaultDirs(t *testing.T) {
 		}
 	}
 }
+
+func TestGitFileIsSkipped(t *testing.T) {
+	// In a worktree or submodule, .git is a file.
+	if New(nil, nil).IncludeFile("wt/.git") {
+		t.Error("IncludeFile(.git) = true, want false")
+	}
+}
+
+func TestExtensionSpellings(t *testing.T) {
+	for _, ext := range []string{"md", ".md", "*.md", "MD"} {
+		if !New([]string{ext}, nil).IncludeFile("README.md") {
+			t.Errorf("--ext %q does not include README.md", ext)
+		}
+	}
+}

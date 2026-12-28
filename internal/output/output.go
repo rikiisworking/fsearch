@@ -60,6 +60,8 @@ type Printer struct {
 	groupsWritten int
 	// pending holds an open coalescing group of context matches (same path).
 	pending []searcher.Match
+	// pendingEnd is the last line that any match in pending covers.
+	pendingEnd int
 }
 
 // WriteMatch prints one hit in grep-style format.
@@ -96,13 +98,14 @@ func (p *Printer) WriteMatch(w io.Writer, m searcher.Match) error {
 	}
 
 	if len(p.pending) > 0 {
-		if m.Path != p.pending[0].Path || blockStart(m) > pendingEnd(p.pending)+1 {
+		if m.Path != p.pending[0].Path || blockStart(m) > p.pendingEnd+1 {
 			if err := p.flushPending(w); err != nil {
 				return err
 			}
 		}
 	}
 	p.pending = append(p.pending, m)
+	p.pendingEnd = max(p.pendingEnd, blockEnd(m))
 	return nil
 }
 
@@ -119,20 +122,6 @@ func blockEnd(m searcher.Match) int {
 	return m.Line + len(m.After)
 }
 
-// pendingEnd returns the last line covered by any block in pending (0 if empty).
-func pendingEnd(pending []searcher.Match) int {
-	if len(pending) == 0 {
-		return 0
-	}
-	end := blockEnd(pending[0])
-	for _, m := range pending[1:] {
-		if e := blockEnd(m); e > end {
-			end = e
-		}
-	}
-	return end
-}
-
 // flushPending renders one coalesced context group (grep-style).
 func (p *Printer) flushPending(w io.Writer) error {
 	if len(p.pending) == 0 {
@@ -147,10 +136,9 @@ func (p *Printer) flushPending(w io.Writer) error {
 
 	path := p.pending[0].Path
 	start := blockStart(p.pending[0])
-	end := pendingEnd(p.pending)
 
 	// line text and which line numbers are hits
-	text := make(map[int]string, end-start+1)
+	text := make(map[int]string, p.pendingEnd-start+1)
 	hits := make(map[int][]searcher.Span, len(p.pending))
 	for _, m := range p.pending {
 		hits[m.Line] = m.Spans
@@ -164,7 +152,7 @@ func (p *Printer) flushPending(w io.Writer) error {
 		}
 	}
 
-	for lineNo := start; lineNo <= end; lineNo++ {
+	for lineNo := start; lineNo <= p.pendingEnd; lineNo++ {
 		line, ok := text[lineNo]
 		if !ok {
 			continue
@@ -180,6 +168,7 @@ func (p *Printer) flushPending(w io.Writer) error {
 	}
 
 	p.pending = p.pending[:0]
+	p.pendingEnd = 0
 	p.groupsWritten++
 	return nil
 }

@@ -28,6 +28,13 @@ logs/
 	}
 }
 
+func TestParseGitignoreByteOrderMark(t *testing.T) {
+	got := ParseGitignore("\ufeffsecret.txt\n")
+	if want := []Rule{{Pattern: "secret.txt"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ParseGitignore() = %#v, want %#v", got, want)
+	}
+}
+
 func TestParseGitignoreLine(t *testing.T) {
 	tests := []struct {
 		name string

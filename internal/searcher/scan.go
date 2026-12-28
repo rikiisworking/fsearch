@@ -54,9 +54,6 @@ func newFileScanner(m *matcher, contextLines int) *fileScanner {
 // scan returns every hit in the file at path, in line order.
 // Binary files (a NUL in the first 8 KiB) have no hits.
 func (s *fileScanner) scan(ctx context.Context, path string) ([]Match, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fileErr("open", path, err)
@@ -81,6 +78,9 @@ func (s *fileScanner) scanReader(ctx context.Context, path string, r io.Reader) 
 		lineNum = 1 // line number at the start of s.buf
 	)
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if filled == len(s.buf) {
 			s.buf = append(s.buf, make([]byte, len(s.buf))...)
 		}

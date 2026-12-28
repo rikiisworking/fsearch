@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"time"
 )
 
 // Exit codes follow grep, so fsearch works in shell conditions.
@@ -18,6 +19,9 @@ const (
 	exitInterrupted = 130 // 128 + SIGINT
 )
 
+// interruptGrace is how long Ctrl+C waits for the search to stop by itself.
+const interruptGrace = 200 * time.Millisecond
+
 func main() {
 	os.Exit(execute())
 }
@@ -25,7 +29,23 @@ func main() {
 func execute() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return exitCode(newRootCmd().ExecuteContext(ctx), os.Stderr)
+
+	done := make(chan int, 1)
+	go func() { done <- exitCode(newRootCmd().ExecuteContext(ctx), os.Stderr) }()
+
+	select {
+	case code := <-done:
+		return code
+	case <-ctx.Done():
+	}
+	// Reading from an idle pipe or writing to a paused pager can block forever,
+	// and canceling the context does not interrupt that. Do not wait for it.
+	select {
+	case code := <-done:
+		return code
+	case <-time.After(interruptGrace):
+		return exitInterrupted
+	}
 }
 
 // exitCode maps the result of a command to an exit code and prints real errors.
@@ -35,6 +55,8 @@ func exitCode(err error, stderr io.Writer) int {
 		return exitMatch
 	case errors.Is(err, errNoMatch):
 		return exitNoMatch
+	case errors.Is(err, errSkipped):
+		return exitError // a warning was printed for each path
 	case errors.Is(err, context.Canceled):
 		return exitInterrupted
 	default:

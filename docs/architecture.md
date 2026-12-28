@@ -44,14 +44,17 @@ treatment when every match has to start with fixed text: `func \w+Error` first l
 `func `. Each worker reuses its buffer from file to file.
 
 **Buffers end at a line break and grow when they must.** So a line can have any length,
-and a huge log file is never loaded whole. `-C` is the exception. A hit may need
-lines from either side of a buffer edge, so the whole file is loaded.
+and searching a huge log file for something rare takes only a few megabytes of memory.
+There are two exceptions. The matches of a file are held until the file is done, so memory
+grows with the number of matches. And with `-C`, a hit may need lines from either side of
+a buffer edge, so the whole file is loaded.
 
-**Ignoring case stays correct for Unicode.** Lowercasing only ASCII letters keeps byte
-positions the same and is fast. It is wrong for just two characters whose lowercase form
-is an ASCII letter (`K`, the kelvin sign, and `İ`), and for keywords that are not ASCII
-themselves. Those cases take a slower path. A test checks every Unicode character to
-prove that there are only two.
+**Ignoring case has a fast path.** Lowercasing only ASCII letters keeps byte positions the
+same and is fast. It gives the right answer for an ASCII keyword unless the text contains
+one of the two other characters that Unicode treats as ASCII letters when case is ignored:
+`K` (the kelvin sign) and `ſ` (long s). Those buffers, and keywords that are not ASCII, are
+matched with a case-insensitive regex. So `-i` always agrees with `-i -e`. A test checks
+every Unicode character to prove that there are only two.
 
 **A match carries its highlight positions.** The code that decides whether a line matches
 also says where, so the printer cannot highlight something different from what was found.
@@ -60,12 +63,17 @@ also says where, so the printer cannot highlight something different from what w
 varies between runs. Within one file, matches are sent as one block, and the printer
 relies on that to merge overlapping context.
 
-**One bad file does not stop a search.** Unreadable files produce a warning on stderr.
+**One bad file does not stop a search.** An unreadable file produces a warning on
+stderr and, as with grep, exit code 2, because the result may be incomplete.
+
+**One Ctrl+C is always enough.** Canceling stops the walk and the workers, but it cannot
+interrupt a read from an idle pipe or a write to a paused pager. After 200 ms the program
+exits anyway.
 
 ## How it is checked
 
 | Check | Against |
 |-------|---------|
-| `FuzzScan` | A simple line-by-line search, with buffers small enough to split every line |
-| `TestGitignoreAgainstGit` | The files that `git ls-files` reports for the same tree |
+| `FuzzScan` | One plain regex per line, with buffers small enough to split every line |
+| `TestGitignoreAgainstGit`, `…Random` | The files that `git ls-files` reports for the same tree |
 | CI | Race detector on Linux and macOS, lint, 30 seconds of fuzzing, Windows build |

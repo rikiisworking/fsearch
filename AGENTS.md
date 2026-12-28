@@ -26,7 +26,7 @@ imports `cmd/`.
 - Small, focused packages. No global mutable state.
 - Pass `context.Context` wherever there is I/O or a loop that may need to stop.
 - Wrap errors with `%w`. Users see them as `fsearch: <message>`, so no package-name prefixes.
-- A problem with one file is a warning, never a reason to stop the search.
+- A problem with one file is a warning and exit code 2, never a reason to stop the search.
 - No new dependency without a strong reason.
 
 ## Working rules
@@ -34,7 +34,7 @@ imports `cmd/`.
 - Plan first for a change that touches several files or is not trivial.
 - New logic needs tests, preferably table-driven.
 - A change to `scan.go` or `matcher.go` needs `make fuzz` and `make bench`.
-- A change to ignore rules must keep `TestGitignoreAgainstGit` passing.
+- A change to ignore rules must keep the `TestGitignoreAgainstGit` tests passing.
 - A change to flags or behavior must also update `--help`, `README.md` and `docs/fsearch.1`.
 - Refactor to fix a concrete problem, not for its own sake.
 - Style: gofmt, short functions, early returns, clear names over clever code.

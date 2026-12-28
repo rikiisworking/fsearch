@@ -7,10 +7,10 @@
 #
 # Steps:
 #   1. Build fsearch into ~/.local/bin/fsearch
-#   2. If ~/.local/bin is not on PATH, add it once to ~/.bashrc
+#   2. If ~/.local/bin is not on PATH, add it once to ~/.bashrc (~/.zshrc for zsh)
 #
-# Limit: editing ~/.bashrc does not change the *current* shell's PATH.
-#   If we only updated the file, run:  source ~/.bashrc
+# Limit: editing that file does not change the *current* shell's PATH.
+#   If we only updated the file, run:  source ~/.bashrc  (or ~/.zshrc)
 #   (or open a new terminal)
 
 set -euo pipefail
@@ -22,7 +22,10 @@ PKG="${PKG:-./cmd/fsearch}"
 BIN_DIR="${HOME}/.local/bin"
 BIN_PATH="${BIN_DIR}/fsearch"
 MARKER="fsearch: ~/.local/bin (added by make install)"
-BASHRC="${HOME}/.bashrc"
+case "${SHELL:-}" in
+*/zsh) RC_FILE="${HOME}/.zshrc" ;;
+*) RC_FILE="${HOME}/.bashrc" ;;
+esac
 
 # --- Step 1: build into ~/.local/bin --------------------------------------
 mkdir -p "$BIN_DIR"
@@ -55,26 +58,26 @@ fi
 
 # Not on PATH in this shell → persist for future shells (once).
 already_configured=false
-if [[ -f "$BASHRC" ]]; then
-	if grep -qF "$MARKER" "$BASHRC" 2>/dev/null || grep -qF "$BIN_DIR" "$BASHRC" 2>/dev/null; then
+if [[ -f "$RC_FILE" ]]; then
+	if grep -qF "$MARKER" "$RC_FILE" 2>/dev/null || grep -qF "$BIN_DIR" "$RC_FILE" 2>/dev/null; then
 		already_configured=true
 	fi
 fi
 
 if $already_configured; then
-	echo "PATH config for $BIN_DIR is already in $BASHRC"
+	echo "PATH config for $BIN_DIR is already in $RC_FILE"
 else
-	touch "$BASHRC"
+	touch "$RC_FILE"
 	{
 		echo ""
 		echo "# $MARKER"
 		echo "export PATH=\"$BIN_DIR:\$PATH\""
-	} >>"$BASHRC"
-	echo "Added $BIN_DIR to PATH in $BASHRC"
+	} >>"$RC_FILE"
+	echo "Added $BIN_DIR to PATH in $RC_FILE"
 fi
 
 echo ""
 echo "This shell cannot see fsearch yet. Run:"
-echo "  source $BASHRC"
+echo "  source $RC_FILE"
 echo "  # or open a new terminal"
 echo "Then: fsearch --help"

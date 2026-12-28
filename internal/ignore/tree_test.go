@@ -2,7 +2,9 @@ package ignore
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -204,8 +206,67 @@ func TestGitignoreAgainstGit(t *testing.T) {
 	}
 
 	root := writeTree(t, files)
+	kept := compareWithGit(t, root, "")
+	compareWithGit(t, root, "sub")
+	if kept < 20 || kept == len(files) {
+		t.Errorf("weak fixture: git keeps %d of %d files", kept, len(files))
+	}
+}
+
+// TestGitignoreAgainstGitRandom does the same for generated trees.
+func TestGitignoreAgainstGitRandom(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	parts := []string{"a", "b", "ab", "abc", "*", "**", "a*", "*b", "?", "[ab]", "[!a]*", "a.go", "*.go"}
+	dirs := []string{"", "a/", "b/", "a/b/", "a/ab/", "b/a/", "a/b/ab/"}
+	for seed := range uint64(25) {
+		rng := rand.New(rand.NewPCG(seed, 0))
+		pattern := func() string {
+			p := parts[rng.IntN(len(parts))]
+			for rng.IntN(5) < 2 {
+				p += "/" + parts[rng.IntN(len(parts))]
+			}
+			if rng.IntN(4) == 0 {
+				p = "/" + p
+			}
+			if rng.IntN(4) == 0 {
+				p += "/"
+			}
+			if rng.IntN(3) == 0 {
+				p = "!" + p
+			}
+			return p
+		}
+		files := map[string]string{}
+		for _, dir := range dirs {
+			for _, name := range []string{"x", "abc", "a.go", "b.go", "zb"} {
+				files[dir+name] = ""
+			}
+			if dir == "" || rng.IntN(3) == 0 {
+				files[dir+".gitignore"] = strings.Join([]string{pattern(), pattern(), pattern()}, "\n")
+			}
+		}
+		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
+			compareWithGit(t, writeTree(t, files), "")
+			if t.Failed() {
+				for name, content := range files {
+					if content != "" {
+						t.Logf("%s: %q", name, content)
+					}
+				}
+			}
+		})
+	}
+}
+
+// compareWithGit checks a search of dir inside the tree at root against the
+// files that git does not ignore. It returns how many files those are.
+func compareWithGit(t *testing.T, root, dir string) int {
+	t.Helper()
+	searchRoot := filepath.Join(root, dir)
 	git := func(args ...string) string {
-		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd := exec.Command("git", append([]string{"-C", searchRoot}, args...)...)
 		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "XDG_CONFIG_HOME="+root)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -215,22 +276,24 @@ func TestGitignoreAgainstGit(t *testing.T) {
 		}
 		return string(out)
 	}
-	git("init", "-q")
+	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+		git("init", "-q", root)
+	}
 	out := git("ls-files", "-z", "--others", "--exclude-standard")
 
 	var want []string
 	for _, name := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
-		if filepath.Base(name) != ".gitignore" {
+		if name != "" && filepath.Base(name) != ".gitignore" {
 			want = append(want, name)
 		}
 	}
 	slices.Sort(want)
 
 	m := New(nil, nil)
-	if err := m.UseGitignore(root); err != nil {
+	if err := m.UseGitignore(searchRoot); err != nil {
 		t.Fatalf("UseGitignore: %v", err)
 	}
-	got := included(t, root, m)
+	got := included(t, searchRoot, m)
 	for _, name := range got {
 		if !slices.Contains(want, name) {
 			t.Errorf("git ignores %q, we do not", name)
@@ -241,7 +304,5 @@ func TestGitignoreAgainstGit(t *testing.T) {
 			t.Errorf("we ignore %q, git does not", name)
 		}
 	}
-	if len(want) < 20 || len(want) == len(files) {
-		t.Errorf("weak fixture: git keeps %d of %d files", len(want), len(files))
-	}
+	return len(want)
 }

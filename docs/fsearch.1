@@ -41,7 +41,7 @@ in front of it.
 .SH OPTIONS
 .TP
 .BR \-i ", " \-\-ignore\-case
-Match without regard to case.
+Match without regard to case, using Unicode case folding.
 .TP
 .BR \-e ", " \-\-regex
 Treat
@@ -60,7 +60,8 @@ Search only files with these comma-separated extensions, for example
 .BI \-\-ignore " glob"
 Skip files and directories whose name matches
 .IR glob .
-Repeatable.
+Repeatable, and one value can hold several globs separated by commas.
+A glob is matched against names, so it cannot contain a slash.
 .TP
 .B \-\-no\-gitignore
 Do not use
@@ -96,7 +97,7 @@ Disable the progress line on stderr.
 .BI \-\-workers " N"
 Search
 .I N
-files at a time. The default, 0, means the number of CPUs.
+files at a time. The default, 0, means the number of CPUs. The maximum is 1024.
 .TP
 .BR \-h ", " \-\-help
 Show help.
@@ -112,7 +113,8 @@ At least one match was found.
 No match was found.
 .TP
 .B 2
-An error stopped the search. A file that cannot be read is only a warning.
+An error stopped the search, or a file could not be read. An unreadable file is
+skipped with a warning, and matches from other files are still printed.
 .TP
 .B 130
 Interrupted with Ctrl+C.

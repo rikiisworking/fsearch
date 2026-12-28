@@ -23,7 +23,7 @@ lint:
 # Compare the chunked file scanner with a simple line-by-line reference.
 FUZZTIME ?= 30s
 fuzz:
-	go test ./internal/searcher -run='^$$' -fuzz=FuzzScan -fuzztime=$(FUZZTIME)
+	go test ./internal/searcher -run='^$$' -fuzz=FuzzScan -fuzztime=$(FUZZTIME) -fuzzminimizetime=10x
 
 # Searcher benchmarks (walk + concurrent scan). Override with:
 #   make bench BENCH=BenchmarkSearch BENCHTIME=2s

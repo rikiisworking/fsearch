@@ -10,7 +10,7 @@ respects `.gitignore`, and leaves out `node_modules` without being asked.
 
 ![fsearch in a terminal: a literal search, a case-insensitive search with context, and JSON output](docs/demo.svg)
 
-- **Fast.** Up to 2.5× faster than GNU grep on the Go source tree ([benchmark](#benchmark)).
+- **Fast.** Up to 2.8× faster than GNU grep on the Go source tree ([benchmark](#benchmark)).
 - **Skips the noise.** Nested `.gitignore` files, binaries, and dependency and build directories.
 - **Readable.** Colors, merged context blocks, and a progress line that stays out of your results.
 - **Works in scripts.** JSON output, plain text in pipes, and the same exit codes as grep.
@@ -22,7 +22,7 @@ go install github.com/rikiisworking/fsearch/cmd/fsearch@latest
 ```
 
 Or from a clone: `make install` builds it into `~/.local/bin` and, if that directory is
-not on your `PATH`, adds it in `~/.bashrc`. You need Go 1.25 or newer.
+not on your `PATH`, adds it in `~/.bashrc` (`~/.zshrc` for zsh). You need Go 1.25 or newer.
 
 Linux is the main platform. The tests also run on macOS, and Windows is built but not tested.
 
@@ -43,7 +43,7 @@ fsearch TODO . --json | jq .path    # machine-readable output
 | `-e`, `--regex` | Treat the keyword as a regular expression ([RE2 syntax](https://github.com/google/re2/wiki/Syntax)) |
 | `-C`, `--context N` | Show N lines before and after each match |
 | `--ext go,md` | Search only files with these extensions |
-| `--ignore GLOB` | Skip files and directories whose name matches (repeatable) |
+| `--ignore GLOB` | Skip files and directories whose name matches (repeatable or comma-separated) |
 | `--no-gitignore` | Do not use `.gitignore` files |
 | `--no-ignore` | Do not use `.gitignore` files or the built-in skip list |
 | `--json` | Print one JSON object per match |
@@ -54,7 +54,7 @@ fsearch TODO . --json | jq .path    # machine-readable output
 |-----------|---------|
 | 0 | Match found |
 | 1 | No match |
-| 2 | Error |
+| 2 | Error, or a file could not be read (even if others matched) |
 | 130 | Interrupted with Ctrl+C |
 
 `make man` opens the full manual.
@@ -69,15 +69,15 @@ One object per line. `before` and `after` appear with `-C`.
 
 ## Benchmark
 
-Searching the Go 1.26 source tree (157 MB, 11,474 files) for the same matches:
+Searching the Go 1.26 source tree (128 MB, 11,474 files) for the same matches:
 
 | Search | fsearch | GNU grep 3.12 | |
 |--------|--------:|--------------:|-|
-| `TODO` | 151 ms | 270 ms | 1.8× faster |
-| `todo`, ignoring case | 203 ms | 496 ms | 2.4× faster |
-| `func [A-Za-z]+Error`, regex | 131 ms | 322 ms | 2.5× faster |
-| `TODO`, 2 lines of context | 133 ms | 228 ms | 1.7× faster |
-| `return`, 156,000 matches | 339 ms | 384 ms | 1.1× faster |
+| `TODO` | 52 ms | 94 ms | 1.8× faster |
+| `todo`, ignoring case | 65 ms | 184 ms | 2.8× faster |
+| `func [A-Za-z]+Error`, regex | 58 ms | 165 ms | 2.8× faster |
+| `TODO`, 2 lines of context | 54 ms | 97 ms | 1.8× faster |
+| `return`, 156,000 matches | 159 ms | 188 ms | 1.2× faster |
 
 Median of 10 runs with files already in the disk cache, on an Intel i5-1335U (12 threads)
 under WSL2. `grep -rnI` against `fsearch --no-ignore`, so that both search every file.
@@ -91,6 +91,10 @@ grep uses one core and fsearch uses all of them, so expect less of a gain on few
   [a few others](internal/ignore/ignore.go) are skipped even when they hold source code.
   Name the directory or use `--no-ignore` to search them.
 - `.git/info/exclude` and your global gitignore file are not read.
+- Some rare `.gitignore` bracket patterns, such as `[[:alpha:]]`, are not supported.
+- The matches in one file are kept in memory until that file is done, so a huge file in
+  which most lines match needs a lot of memory.
+- `--json` replaces bytes that are not valid UTF-8 with `U+FFFD`.
 - A match cannot span lines, and files must be UTF-8 or another ASCII-compatible encoding.
 
 If you need more than this, use [ripgrep](https://github.com/BurntSushi/ripgrep). fsearch

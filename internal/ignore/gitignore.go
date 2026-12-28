@@ -124,6 +124,7 @@ func LoadGitignoreFile(file string) (*Gitignore, error) {
 // ParseGitignore parses .gitignore file content into rules (in file order).
 // Empty patterns after cleaning are skipped.
 func ParseGitignore(content string) []Rule {
+	content = strings.TrimPrefix(content, "\ufeff") // byte order mark
 	var rules []Rule
 	for _, line := range strings.Split(content, "\n") {
 		if r, ok := parseGitignoreLine(line); ok {

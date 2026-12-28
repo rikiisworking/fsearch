@@ -501,7 +501,7 @@ func TestCLISmokeSkipWarning(t *testing.T) {
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
 
-	if err := cmd.Execute(); err != nil {
+	if err := cmd.Execute(); !errors.Is(err, errSkipped) {
 		t.Fatalf("Execute: %v\nstdout=%q\nstderr=%q", err, stdout.String(), stderr.String())
 	}
 

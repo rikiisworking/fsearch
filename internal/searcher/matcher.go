@@ -2,6 +2,7 @@ package searcher
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -21,32 +22,44 @@ type Span struct {
 //
 // A matcher is immutable and safe for concurrent use.
 type matcher struct {
-	re     *regexp.Regexp // nil in literal mode
+	re     *regexp.Regexp // nil for a case-sensitive literal
 	needle []byte         // nil when no literal can be required
-	fold   bool           // literal mode, ignoring case; needle is lowercase
+	// fold marks an ASCII keyword matched without regard to case. needle is
+	// then lowercase, and re is needed only for lines that are not ASCII.
+	fold bool
 }
 
 // newMatcher builds a literal or regex matcher. When regex is true, keyword is
 // a Go RE2 pattern; an invalid pattern returns an error.
 func newMatcher(keyword string, ignoreCase, regex bool) (*matcher, error) {
-	if strings.TrimSpace(keyword) == "" {
-		return nil, fmt.Errorf("keyword is required")
+	if keyword == "" {
+		return nil, errors.New("keyword is required")
 	}
-	if !regex {
-		if ignoreCase {
-			keyword = strings.ToLower(keyword)
-		}
-		return &matcher{needle: []byte(keyword), fold: ignoreCase}, nil
+	if !regex && !ignoreCase {
+		return &matcher{needle: []byte(keyword)}, nil
 	}
 
-	if ignoreCase {
-		keyword = "(?i)" + keyword
+	pattern := keyword
+	if !regex {
+		if !utf8.ValidString(keyword) {
+			return nil, errors.New("ignoring case needs a keyword in UTF-8")
+		}
+		pattern = regexp.QuoteMeta(keyword)
 	}
-	re, err := regexp.Compile(keyword)
+	if ignoreCase {
+		pattern = "(?i)" + pattern
+	}
+	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, fmt.Errorf("invalid regex: %w", err)
 	}
 	m := &matcher{re: re}
+	if !regex {
+		if isASCII(keyword) {
+			m.needle, m.fold = []byte(strings.ToLower(keyword)), true
+		}
+		return m, nil
+	}
 	if prefix, _ := re.LiteralPrefix(); prefix != "" {
 		m.needle = []byte(prefix)
 	}
@@ -56,10 +69,10 @@ func newMatcher(keyword string, ignoreCase, regex bool) (*matcher, error) {
 // match reports whether line (without its line ending) is a hit.
 func (m *matcher) match(line []byte) bool {
 	switch {
+	case m.fold && isASCII(line):
+		return bytes.Contains(bytes.ToLower(line), m.needle)
 	case m.re != nil:
 		return m.re.Match(line)
-	case m.fold:
-		return bytes.Contains(bytes.ToLower(line), m.needle)
 	default:
 		return bytes.Contains(line, m.needle)
 	}
@@ -77,9 +90,9 @@ func (m *matcher) haystack(chunk []byte, scratch *[]byte) (hay []byte, ok bool) 
 		return chunk, true
 	}
 	// Lowercasing only ASCII keeps byte offsets intact. That finds every hit
-	// unless the needle itself is not ASCII, or the chunk holds one of the two
-	// non-ASCII runes whose lowercase form is an ASCII letter.
-	if !isASCII(m.needle) || bytes.Contains(chunk, kelvinSign) || bytes.Contains(chunk, dottedCapitalI) {
+	// unless the chunk holds one of the two other runes that are equal to an
+	// ASCII letter when case is ignored.
+	if bytes.Contains(chunk, kelvinSign) || bytes.Contains(chunk, longS) {
 		return nil, false
 	}
 	if cap(*scratch) < len(chunk) {
@@ -93,8 +106,8 @@ func (m *matcher) haystack(chunk []byte, scratch *[]byte) (hay []byte, ok bool) 
 }
 
 var (
-	kelvinSign     = []byte("\u212a") // lowercases to "k"
-	dottedCapitalI = []byte("\u0130") // lowercases to "i" (plus a combining dot)
+	kelvinSign = []byte("\u212a") // the same letter as "k"
+	longS      = []byte("\u017f") // the same letter as "s"
 
 	asciiLower = func() (table [256]byte) {
 		for i := range table {
@@ -110,29 +123,17 @@ var (
 
 // spans returns the non-empty, non-overlapping hit ranges in a matching line.
 func (m *matcher) spans(line string) []Span {
-	if m.re != nil {
-		var spans []Span
-		for _, loc := range m.re.FindAllStringIndex(line, -1) {
-			if loc[0] < loc[1] {
-				spans = append(spans, Span{loc[0], loc[1]})
-			}
+	if m.fold && isASCII(line) {
+		return literalSpans(strings.ToLower(line), string(m.needle))
+	}
+	if m.re == nil {
+		return literalSpans(line, string(m.needle))
+	}
+	var spans []Span
+	for _, loc := range m.re.FindAllStringIndex(line, -1) {
+		if loc[0] < loc[1] {
+			spans = append(spans, Span{loc[0], loc[1]})
 		}
-		return spans
-	}
-
-	needle := string(m.needle)
-	if !m.fold {
-		return literalSpans(line, needle)
-	}
-	if isASCII(line) {
-		return literalSpans(strings.ToLower(line), needle)
-	}
-	// Lowercasing can change a rune's length ("İ"), so map hits in the
-	// lowercase text back to the runes that produced them.
-	lower, starts, ends := lowerWithOffsets(line)
-	spans := literalSpans(lower, needle)
-	for i, s := range spans {
-		spans[i] = Span{starts[s.Start], ends[s.End-1]}
 	}
 	return spans
 }
@@ -148,24 +149,6 @@ func literalSpans(s, needle string) []Span {
 		offset = start + len(needle)
 		spans = append(spans, Span{start, offset})
 	}
-}
-
-// lowerWithOffsets lowercases s. For each byte of the result, starts and ends
-// hold the byte range of the original rune it came from.
-func lowerWithOffsets(s string) (lower string, starts, ends []int) {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		_, size := utf8.DecodeRuneInString(s[i:])
-		low := strings.ToLower(s[i : i+size])
-		for range len(low) {
-			starts = append(starts, i)
-			ends = append(ends, i+size)
-		}
-		b.WriteString(low)
-		i += size
-	}
-	return b.String(), starts, ends
 }
 
 func isASCII[T string | []byte](s T) bool {

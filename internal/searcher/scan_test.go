@@ -6,10 +6,12 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"unicode/utf8"
 )
 
 func scanString(t testing.TB, m *matcher, contextLines int, r io.Reader) []Match {
@@ -99,8 +101,37 @@ func TestScanCanceled(t *testing.T) {
 	}
 }
 
-// referenceScan is the obvious implementation: split into lines, test each one.
-func referenceScan(m *matcher, contextLines int, content string) []Match {
+// cancelingReader cancels the search after a few reads and then never ends.
+type cancelingReader struct {
+	reads  int
+	cancel context.CancelFunc
+}
+
+func (r *cancelingReader) Read(p []byte) (int, error) {
+	if r.reads++; r.reads == 3 {
+		r.cancel()
+	}
+	if r.reads > 10 {
+		return 0, errors.New("kept reading after cancel")
+	}
+	return copy(p, "some text\n"), nil
+}
+
+func TestScanCanceledWhileReading(t *testing.T) {
+	// With context lines the whole file is read before any line is tested.
+	for _, contextLines := range []int{0, 2} {
+		ctx, cancel := context.WithCancel(context.Background())
+		s := newFileScanner(mustMatcher(t, "x", false, false), contextLines)
+		_, err := s.scanReader(ctx, "f", &cancelingReader{cancel: cancel})
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("context %d: err = %v, want context.Canceled", contextLines, err)
+		}
+	}
+}
+
+// referenceScan is the obvious implementation: split into lines and run one
+// plain regular expression on each. It shares no code with matcher.
+func referenceScan(re *regexp.Regexp, contextLines int, content string) []Match {
 	var lines []string
 	sc := bufio.NewScanner(strings.NewReader(content))
 	sc.Buffer(nil, len(content)+1)
@@ -109,22 +140,20 @@ func referenceScan(m *matcher, contextLines int, content string) []Match {
 	}
 	var want []Match
 	for i, line := range lines {
-		hit := false
-		switch {
-		case m.re != nil:
-			hit = m.re.MatchString(line)
-		case m.fold:
-			hit = strings.Contains(strings.ToLower(line), string(m.needle))
-		default:
-			hit = strings.Contains(line, string(m.needle))
+		if !re.MatchString(line) {
+			continue
 		}
-		if hit {
-			want = append(want, Match{
-				Path: "f", Line: i + 1, Content: line, Spans: m.spans(line),
-				Before: slices.Clone(emptyToNil(lines[max(0, i-contextLines):i])),
-				After:  slices.Clone(emptyToNil(lines[i+1 : min(len(lines), i+1+contextLines)])),
-			})
+		var spans []Span
+		for _, loc := range re.FindAllStringIndex(line, -1) {
+			if loc[0] < loc[1] {
+				spans = append(spans, Span{loc[0], loc[1]})
+			}
 		}
+		want = append(want, Match{
+			Path: "f", Line: i + 1, Content: line, Spans: spans,
+			Before: slices.Clone(emptyToNil(lines[max(0, i-contextLines):i])),
+			After:  slices.Clone(emptyToNil(lines[i+1 : min(len(lines), i+1+contextLines)])),
+		})
 	}
 	return want
 }
@@ -143,14 +172,24 @@ func FuzzScan(f *testing.F) {
 	f.Add("k", "\u212a\nK\nk\n", true, false, uint8(2))
 	f.Add("^$", "\n\nx\n", false, true, uint8(0))
 	f.Add("ab+", "ab\nxabb\n\xff\xfeab", true, true, uint8(3))
+	f.Add("stop", "\u017ftop\nSTOP stop", true, false, uint8(1))
+	f.Add("ΟΔΟΣ", "οδος\nx", true, false, uint8(0))
 	f.Add("a\nb", "a\nb\n", false, false, uint8(0))
 	f.Fuzz(func(t *testing.T, keyword, content string, ignoreCase, regex bool, contextLines uint8) {
 		m, err := newMatcher(keyword, ignoreCase, regex)
-		if err != nil || strings.Contains(content, "\x00") {
+		// A regex cannot tell U+FFFD from an invalid byte, but a literal can.
+		if err != nil || strings.Contains(content, "\x00") || strings.ContainsRune(keyword, utf8.RuneError) {
 			t.Skip()
 		}
+		pattern := keyword
+		if !regex {
+			pattern = regexp.QuoteMeta(keyword)
+		}
+		if ignoreCase {
+			pattern = "(?i)" + pattern
+		}
 		n := int(contextLines % 4)
-		want := referenceScan(m, n, content)
+		want := referenceScan(regexp.MustCompile(pattern), n, content)
 
 		// A tiny buffer and one-byte reads hit every chunk boundary.
 		s := newFileScanner(m, n)

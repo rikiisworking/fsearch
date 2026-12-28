@@ -18,7 +18,7 @@ type Matcher struct {
 }
 
 // New builds a Matcher from an extension allow-list and skip patterns.
-// Extensions may include or omit a leading dot (e.g. "go" or ".go").
+// Extensions may include or omit a leading dot (e.g. "go", ".go" or "*.go").
 // Empty allowedExts means all extensions are allowed.
 // Skip patterns are trimmed; empty entries are dropped once at construction.
 func New(allowedExts []string, skipPatterns []string) *Matcher {
@@ -27,7 +27,7 @@ func New(allowedExts []string, skipPatterns []string) *Matcher {
 	}
 	for _, e := range allowedExts {
 		e = strings.TrimSpace(e)
-		e = strings.TrimPrefix(e, ".")
+		e = strings.TrimPrefix(strings.TrimPrefix(e, "*"), ".")
 		if e == "" {
 			continue
 		}
@@ -65,7 +65,7 @@ func (m *Matcher) EnterDir(dir string) error {
 	return m.git.enter(dir)
 }
 
-// vcsDirs hold version control data and are always skipped.
+// vcsDirs are names that hold version control data. They are always skipped.
 var vcsDirs = map[string]struct{}{
 	".git": {},
 	".hg":  {},
@@ -145,6 +145,9 @@ func (m *Matcher) SkipDir(path, name string) bool {
 // Order: --ignore basename patterns, .gitignore, then extension allow-list.
 func (m *Matcher) IncludeFile(path string) bool {
 	base := filepath.Base(path)
+	if _, ok := vcsDirs[base]; ok {
+		return false // in a git worktree or submodule, .git is a file
+	}
 	if m.matchesSkipPattern(base) {
 		return false
 	}

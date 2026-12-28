@@ -79,12 +79,24 @@ func (p *progressWriter) above(w io.Writer) io.Writer {
 	return writerFunc(func(b []byte) (int, error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if p.visible {
-			fmt.Fprintf(p.w, "\r%s\r", strings.Repeat(" ", p.lineWidth))
-			p.visible = false
-		}
+		p.erase()
 		return w.Write(b)
 	})
+}
+
+// clear removes the status line for good, for a search that did not finish.
+func (p *progressWriter) clear() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.erase()
+}
+
+// erase blanks the status line, if there is one. The caller holds p.mu.
+func (p *progressWriter) erase() {
+	if p.visible {
+		fmt.Fprintf(p.w, "\r%s\r", strings.Repeat(" ", p.lineWidth))
+		p.visible = false
+	}
 }
 
 type writerFunc func([]byte) (int, error)

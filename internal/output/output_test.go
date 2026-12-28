@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fatih/color"
 
@@ -384,5 +385,35 @@ func TestHighlight(t *testing.T) {
 				t.Errorf("highlight() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPrinterDenseContext(t *testing.T) {
+	// Every line is a hit, so all of them merge into one group. This took
+	// about a minute when each new match rescanned the whole group.
+	const lines = 100_000
+	p := &Printer{NoColor: true, Context: true}
+	var buf bytes.Buffer
+	start := time.Now()
+	for i := 1; i <= lines; i++ {
+		m := searcher.Match{Path: "f", Line: i, Content: "HIT"}
+		if i > 1 {
+			m.Before = []string{"HIT"}
+		}
+		if i < lines {
+			m.After = []string{"HIT"}
+		}
+		if err := p.WriteMatch(&buf, m); err != nil {
+			t.Fatalf("WriteMatch: %v", err)
+		}
+	}
+	if err := p.Flush(&buf); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if got := strings.Count(buf.String(), ":HIT\n"); got != lines {
+		t.Errorf("printed %d hits, want %d", got, lines)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("took %v; merging context is no longer linear", took)
 	}
 }

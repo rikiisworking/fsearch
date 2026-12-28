@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -205,7 +206,7 @@ func TestCLISmokeExtFilter(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 
-	if err := cmd.Execute(); err != nil {
+	if err := cmd.Execute(); !errors.Is(err, errNoMatch) {
 		t.Fatalf("Execute: %v\nout=%q", err, out.String())
 	}
 	if got := out.String(); got != "" {
@@ -238,7 +239,7 @@ func TestCLISmokeIgnoreCase(t *testing.T) {
 	cmd.SetArgs([]string{"todo", root, "--ext", "go"})
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	if err := cmd.Execute(); err != nil {
+	if err := cmd.Execute(); !errors.Is(err, errNoMatch) {
 		t.Fatalf("Execute (sensitive): %v\nout=%q", err, out.String())
 	}
 	if got := out.String(); got != "" {
@@ -436,7 +437,7 @@ func TestCLISmokeIgnore(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 
-	if err := cmd.Execute(); err != nil {
+	if err := cmd.Execute(); !errors.Is(err, errNoMatch) {
 		t.Fatalf("Execute: %v\nout=%q", err, out.String())
 	}
 	if got := out.String(); got != "" {

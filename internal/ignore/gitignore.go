@@ -1,82 +1,76 @@
 package ignore
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
+	"slices"
 	"strings"
 )
 
-// Rule is one parsed .gitignore pattern (subset of git's rules).
-//
-// Supported line forms:
-//   - blank lines and # comments are ignored
-//   - leading !  → Negate (un-ignore); Negate is stored for list matching (later)
-//   - trailing / → DirOnly (directories only)
-//   - leading /  → Anchored (match relative to the .gitignore root only)
+// Rule is one parsed .gitignore pattern.
 type Rule struct {
 	// Pattern is the path pattern with leading ! and / and trailing / removed.
 	Pattern string
-	Negate  bool
-	DirOnly bool
-	// Anchored means the pattern was rooted with a leading slash.
+	Negate  bool // "!pattern": un-ignore
+	DirOnly bool // "pattern/": directories only
+	// Anchored means the pattern started with a slash, so it matches relative
+	// to the directory of the .gitignore file only.
 	Anchored bool
 }
 
-// Match reports whether path matches this rule's pattern (ignores Negate).
-// path is relative to the .gitignore root and should use slashes (or will be normalized).
-// isDir is true when path names a directory.
+// Match reports whether the rule's pattern matches name itself (ignoring Negate).
+// name is a slash-separated path relative to the directory of the .gitignore file.
 //
-// MVP semantics:
-//   - DirOnly rules never match non-directories
-//   - Anchored rules, or patterns containing "/", match against the full path
-//     (and as a directory prefix: pattern "build" matches "build/x")
-//   - Other rules match any single path component (e.g. "*.o" matches "src/a.o")
-func (r Rule) Match(path string, isDir bool) bool {
-	if r.Pattern == "" {
+// As in git, a pattern with a slash at the start or in the middle is matched
+// against the whole path, and any other pattern against the last element only.
+// Files inside an ignored directory do not match: the walk never enters it.
+func (r Rule) Match(name string, isDir bool) bool {
+	if name == "" || r.Pattern == "" || (r.DirOnly && !isDir) {
 		return false
 	}
-	if r.DirOnly && !isDir {
-		return false
-	}
-	path = normalizeGitPath(path)
-	if path == "" {
-		return false
-	}
-
 	if r.Anchored || strings.Contains(r.Pattern, "/") {
-		return matchFullPath(r.Pattern, path)
+		return matchPath(r.Pattern, name)
 	}
-	for _, part := range strings.Split(path, "/") {
-		if matchName(r.Pattern, part) {
+	return matchElement(r.Pattern, path.Base(name))
+}
+
+// matchPath matches a pattern against a path, element by element.
+// A "**" element matches any number of path elements: zero or more in front of
+// or between other elements, one or more at the end ("dir/**").
+func matchPath(pattern, name string) bool {
+	for {
+		first, restPattern, morePattern := strings.Cut(pattern, "/")
+		if first == "**" {
+			if !morePattern {
+				return true
+			}
+			for {
+				if matchPath(restPattern, name) {
+					return true
+				}
+				var ok bool
+				if _, name, ok = strings.Cut(name, "/"); !ok {
+					return false
+				}
+			}
+		}
+		elem, restName, moreName := strings.Cut(name, "/")
+		if morePattern != moreName || !matchElement(first, elem) {
+			return false
+		}
+		if !morePattern {
 			return true
 		}
+		pattern, name = restPattern, restName
 	}
-	return false
 }
 
-func normalizeGitPath(path string) string {
-	path = filepath.ToSlash(path)
-	path = strings.TrimPrefix(path, "./")
-	return strings.Trim(path, "/")
-}
-
-// matchFullPath matches pattern against the full relative path, or as a
-// directory prefix for literal patterns (pattern "out" matches "out" and "out/x").
-// Glob patterns only match the full path via filepath.Match (MVP: no glob prefix walk).
-func matchFullPath(pattern, path string) bool {
-	if matchName(pattern, path) {
-		return true
-	}
-	// Literal directory prefix only (unsafe for globs like "out*").
-	if !strings.ContainsAny(pattern, "*?[]") && strings.HasPrefix(path, pattern+"/") {
-		return true
-	}
-	return false
-}
-
-func matchName(pattern, name string) bool {
-	ok, err := filepath.Match(pattern, name)
+// matchElement matches one path element. A malformed pattern matches nothing.
+func matchElement(pattern, elem string) bool {
+	ok, err := path.Match(pattern, elem)
 	return err == nil && ok
 }
 
@@ -92,37 +86,37 @@ func NewGitignore(rules []Rule) *Gitignore {
 	return &Gitignore{rules: cp}
 }
 
-// Match reports whether path should be ignored under gitignore last-match-wins
-// semantics (including negation). nil or empty rules → not ignored.
-//
-// Walks rules in order; each match sets ignored = !rule.Negate. The final
-// value after the last matching rule wins.
-func (g *Gitignore) Match(path string, isDir bool) bool {
-	if g == nil || len(g.rules) == 0 {
-		return false
-	}
-	ignored := false
-	for _, r := range g.rules {
-		if !r.Match(path, isDir) {
-			continue
-		}
-		// Pattern hit: ignore unless this rule is a negation (!pattern).
-		ignored = !r.Negate
-	}
+// Match reports whether name should be ignored. nil or empty rules ignore nothing.
+func (g *Gitignore) Match(name string, isDir bool) bool {
+	ignored, _ := g.decide(name, isDir)
 	return ignored
 }
 
-// LoadGitignoreFile reads path, parses it as a .gitignore, and returns a
+// decide applies git's "last matching rule wins". decided is false when no rule
+// matches, so that a .gitignore file further up can decide instead.
+func (g *Gitignore) decide(name string, isDir bool) (ignored, decided bool) {
+	if g == nil {
+		return false, false
+	}
+	for _, r := range slices.Backward(g.rules) {
+		if r.Match(name, isDir) {
+			return !r.Negate, true
+		}
+	}
+	return false, false
+}
+
+// LoadGitignoreFile reads file, parses it as a .gitignore, and returns a
 // Gitignore matcher. If the file does not exist, returns (nil, nil) so callers
 // can treat a missing file as "no gitignore rules".
 // Other I/O errors are wrapped and returned.
-func LoadGitignoreFile(path string) (*Gitignore, error) {
-	data, err := os.ReadFile(path)
+func LoadGitignoreFile(file string) (*Gitignore, error) {
+	data, err := os.ReadFile(file)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("ignore: read gitignore %s: %w", path, err)
+		return nil, fmt.Errorf("read gitignore: %w", err)
 	}
 	return NewGitignore(ParseGitignore(string(data))), nil
 }
@@ -141,8 +135,7 @@ func ParseGitignore(content string) []Rule {
 
 // parseGitignoreLine parses a single line. ok is false for blanks/comments/empty.
 func parseGitignoreLine(line string) (Rule, bool) {
-	// MVP: trim spaces (git has finer rules for escaped trailing spaces).
-	line = strings.TrimSpace(line)
+	line = trimTrailingSpaces(strings.TrimSuffix(line, "\r"))
 	if line == "" || strings.HasPrefix(line, "#") {
 		return Rule{}, false
 	}
@@ -168,6 +161,17 @@ func parseGitignoreLine(line string) (Rule, bool) {
 		return Rule{}, false
 	}
 
-	r.Pattern = line
+	// git negates a character class with "!" or "^"; path.Match only knows "^".
+	r.Pattern = strings.ReplaceAll(line, "[!", "[^")
 	return r, true
+}
+
+// trimTrailingSpaces removes trailing spaces, but keeps one escaped as "\ ".
+func trimTrailingSpaces(line string) string {
+	trimmed := strings.TrimRight(line, " ")
+	backslashes := len(trimmed) - len(strings.TrimRight(trimmed, `\`))
+	if len(trimmed) < len(line) && backslashes%2 == 1 {
+		trimmed += " "
+	}
+	return trimmed
 }

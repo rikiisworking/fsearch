@@ -7,12 +7,14 @@ import (
 )
 
 // Matcher decides which directories to prune and which files to search.
+//
+// It implements walker.Filter. It collects .gitignore files as the walk enters
+// directories, so it must be used from one goroutine and with a top-down walk.
 type Matcher struct {
-	includeExts  map[string]struct{} // allow-list; empty = all extensions
-	skipPatterns []string            // basename patterns to skip
-	// Optional root-.gitignore rules (path-relative to root).
-	root string
-	git  *Gitignore
+	includeExts     map[string]struct{} // allow-list; empty = all extensions
+	skipPatterns    []string            // basename patterns to skip
+	keepDefaultDirs bool
+	git             *gitignoreTree // nil = .gitignore files are not used
 }
 
 // New builds a Matcher from an extension allow-list and skip patterns.
@@ -41,37 +43,38 @@ func New(allowedExts []string, skipPatterns []string) *Matcher {
 	return m
 }
 
-// SetGitignore attaches rules from a root .gitignore.
-// root is the walk/search root (paths are matched relative to it).
-// g may be nil to clear gitignore rules.
-func (m *Matcher) SetGitignore(root string, g *Gitignore) {
-	if m == nil {
-		return
-	}
-	m.root = root
-	m.git = g
+// KeepDefaultDirs turns off the built-in skip list (node_modules, build, ...).
+// Version control directories are still skipped.
+func (m *Matcher) KeepDefaultDirs() { m.keepDefaultDirs = true }
+
+// UseGitignore turns on .gitignore support for a walk that starts at root.
+// Files in parent directories, up to the enclosing git repository, are read
+// now; root and the directories below it are read by EnterDir.
+func (m *Matcher) UseGitignore(root string) error {
+	tree, err := newGitignoreTree(root)
+	m.git = tree
+	return err
 }
 
-// rel returns path relative to m.root for gitignore matching.
-func (m *Matcher) rel(path string) string {
-	if m.root == "" {
-		return path
+// EnterDir reads dir's .gitignore, if there is one. The walk calls it for root
+// and for every directory it enters, before anything inside that directory.
+func (m *Matcher) EnterDir(dir string) error {
+	if m.git == nil {
+		return nil
 	}
-	rel, err := filepath.Rel(m.root, path)
-	if err != nil {
-		return path
-	}
-	return rel
+	return m.git.enter(dir)
 }
 
-// defaultSkipDirs are directories pruned during a walk unless overridden later.
-var defaultSkipDirs = map[string]struct{}{
-	// VCS
+// vcsDirs hold version control data and are always skipped.
+var vcsDirs = map[string]struct{}{
 	".git": {},
 	".hg":  {},
 	".svn": {},
 	".bzr": {},
+}
 
+// defaultSkipDirs are skipped unless KeepDefaultDirs is called.
+var defaultSkipDirs = map[string]struct{}{
 	// Dependencies
 	"node_modules":     {},
 	"vendor":           {},
@@ -121,21 +124,21 @@ var defaultSkipDirs = map[string]struct{}{
 
 // SkipDir reports whether a directory should be pruned.
 // path is the full directory path; name is its basename.
-// Order: built-in defaults and --ignore patterns (basename), then .gitignore.
+// Order: built-in skips and --ignore patterns (basename), then .gitignore.
 func (m *Matcher) SkipDir(path, name string) bool {
 	if name == "" {
 		return false
 	}
-	if _, ok := defaultSkipDirs[name]; ok {
+	if _, ok := vcsDirs[name]; ok {
+		return true
+	}
+	if _, ok := defaultSkipDirs[name]; ok && !m.keepDefaultDirs {
 		return true
 	}
 	if m.matchesSkipPattern(name) {
 		return true
 	}
-	if m.git != nil && m.git.Match(m.rel(path), true) {
-		return true
-	}
-	return false
+	return m.git != nil && m.git.ignored(path, true)
 }
 
 // IncludeFile reports whether the file at path should be searched.
@@ -145,7 +148,7 @@ func (m *Matcher) IncludeFile(path string) bool {
 	if m.matchesSkipPattern(base) {
 		return false
 	}
-	if m.git != nil && m.git.Match(m.rel(path), false) {
+	if m.git != nil && m.git.ignored(path, false) {
 		return false
 	}
 	ext := strings.TrimPrefix(filepath.Ext(base), ".")

@@ -554,7 +554,7 @@ func TestSearchOnError(t *testing.T) {
 		Root:    root,
 		Keyword: "TODO",
 		Workers: 2,
-		OnError: func(path string, err error) {
+		OnError: func(path string, _ error) {
 			mu.Lock()
 			errPaths = append(errPaths, path)
 			mu.Unlock()
@@ -819,7 +819,7 @@ func TestSearchOnFileDoneAfterIOError(t *testing.T) {
 		Root:    root,
 		Keyword: "TODO",
 		Workers: 2,
-		OnError: func(path string, err error) {
+		OnError: func(path string, _ error) {
 			mu.Lock()
 			errPaths = append(errPaths, path)
 			mu.Unlock()

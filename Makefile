@@ -1,4 +1,4 @@
-.PHONY: build install test cover bench clean run man
+.PHONY: build install test cover lint fuzz bench clean run man
 
 BINARY := bin/fsearch
 PKG    := ./cmd/fsearch
@@ -12,10 +12,18 @@ install:
 	PKG=$(PKG) ./scripts/install.sh
 
 test:
-	go test ./... -v
+	go test -race ./...
 
 cover:
 	go test ./... -cover
+
+lint:
+	golangci-lint run
+
+# Compare the chunked file scanner with a simple line-by-line reference.
+FUZZTIME ?= 30s
+fuzz:
+	go test ./internal/searcher -run='^$$' -fuzz=FuzzScan -fuzztime=$(FUZZTIME)
 
 # Searcher benchmarks (walk + concurrent scan). Override with:
 #   make bench BENCH=BenchmarkSearch BENCHTIME=2s

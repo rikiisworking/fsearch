@@ -17,6 +17,11 @@ type Filter interface {
 	// path is provided so filters can apply path-relative rules (e.g. .gitignore).
 	SkipDir(path, name string) bool
 
+	// EnterDir is called for the root directory and for every directory that is
+	// not pruned, before any of its entries. An error is reported and the walk
+	// continues.
+	EnterDir(path string) error
+
 	// IncludeFile reports whether a file path should be emitted for search.
 	IncludeFile(path string) bool
 }
@@ -36,7 +41,7 @@ func Walk(ctx context.Context, root string, filter Filter, files chan<- string, 
 
 	info, err := os.Stat(root)
 	if err != nil {
-		return fmt.Errorf("walker: stat root: %w", err)
+		return fmt.Errorf("cannot search: %w", err)
 	}
 
 	// Single file root: emit if the filter allows it.
@@ -90,6 +95,9 @@ func Walk(ctx context.Context, root string, filter Filter, files chan<- string, 
 			if path != walkRoot && filter.SkipDir(path, d.Name()) {
 				return fs.SkipDir
 			}
+			if err := filter.EnterDir(path); err != nil && onError != nil {
+				onError(path, err)
+			}
 			return nil
 		}
 
@@ -108,7 +116,7 @@ func Walk(ctx context.Context, root string, filter Filter, files chan<- string, 
 		}
 	})
 	if err != nil {
-		return fmt.Errorf("walker: walk: %w", err)
+		return fmt.Errorf("walk: %w", err)
 	}
 	return nil
 }

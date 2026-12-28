@@ -21,7 +21,8 @@ type progressWriter struct {
 	mu        sync.Mutex
 	lastShow  time.Time
 	minGap    time.Duration
-	lineWidth int // max message width seen; used to pad shorter updates
+	lineWidth int  // max message width seen; used to pad shorter updates
+	visible   bool // a status line is on screen, without a newline after it
 }
 
 func newProgressWriter(w io.Writer) *progressWriter {
@@ -33,9 +34,6 @@ func newProgressWriter(w io.Writer) *progressWriter {
 
 // fileDone records one finished file and maybe refreshes the line.
 func (p *progressWriter) fileDone(_ string, matchCount int) {
-	if p == nil {
-		return
-	}
 	p.files.Add(1)
 	if matchCount > 0 {
 		p.matches.Add(int64(matchCount))
@@ -45,9 +43,6 @@ func (p *progressWriter) fileDone(_ string, matchCount int) {
 
 // finish writes a final status line ending with newline.
 func (p *progressWriter) finish() {
-	if p == nil {
-		return
-	}
 	p.render(true)
 }
 
@@ -70,10 +65,31 @@ func (p *progressWriter) render(force bool) {
 	}
 	if force {
 		fmt.Fprintf(p.w, "\r%s\n", msg)
+		p.visible = false
 		return
 	}
 	fmt.Fprintf(p.w, "\r%s", msg)
+	p.visible = true
 }
+
+// above returns a writer for text that shares the terminal with the status
+// line. Each write erases the line first; the next update draws it again below.
+// Writes must end with a newline.
+func (p *progressWriter) above(w io.Writer) io.Writer {
+	return writerFunc(func(b []byte) (int, error) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.visible {
+			fmt.Fprintf(p.w, "\r%s\r", strings.Repeat(" ", p.lineWidth))
+			p.visible = false
+		}
+		return w.Write(b)
+	})
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
 
 // writerIsTTY reports whether w is an interactive terminal file.
 func writerIsTTY(w io.Writer) bool {

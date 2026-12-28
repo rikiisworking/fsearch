@@ -2,7 +2,6 @@ package output
 
 import (
 	"bytes"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -270,7 +269,7 @@ func TestPrinterContextEdges(t *testing.T) {
 
 func TestPrinterNoColorFlag(t *testing.T) {
 	// Even if the global color package would emit ANSI, NoColor must force plain text.
-	p := &Printer{NoColor: true, Keyword: "TODO"}
+	p := &Printer{NoColor: true}
 	var buf bytes.Buffer
 	m := searcher.Match{Path: "main.go", Line: 3, Content: "TODO fix me"}
 	if err := p.WriteMatch(&buf, m); err != nil {
@@ -286,105 +285,9 @@ func TestPrinterNoColorFlag(t *testing.T) {
 	}
 }
 
-func TestHighlight(t *testing.T) {
-	// Build expected colored spans the same way highlight does (stable across fatih/color).
-	paint := func(s string) string {
-		c := color.New(color.FgRed, color.Bold)
-		c.EnableColor()
-		return c.Sprint(s)
-	}
-
-	tests := []struct {
-		name       string
-		content    string
-		keyword    string
-		ignoreCase bool
-		enabled    bool
-		want       string
-	}{
-		{
-			name:    "disabled returns plain",
-			content: "TODO fix TODO",
-			keyword: "TODO",
-			enabled: false,
-			want:    "TODO fix TODO",
-		},
-		{
-			name:    "empty keyword",
-			content: "TODO",
-			keyword: "",
-			enabled: true,
-			want:    "TODO",
-		},
-		{
-			name:    "no match",
-			content: "hello",
-			keyword: "TODO",
-			enabled: true,
-			want:    "hello",
-		},
-		{
-			name:    "single match case-sensitive",
-			content: "xx TODOyy",
-			keyword: "TODO",
-			enabled: true,
-			want:    "xx " + paint("TODO") + "yy",
-		},
-		{
-			name:    "multiple matches",
-			content: "TODO and TODO",
-			keyword: "TODO",
-			enabled: true,
-			want:    paint("TODO") + " and " + paint("TODO"),
-		},
-		{
-			name:       "ignore-case preserves original casing",
-			content:    "todo ToDo TODO",
-			keyword:    "TODO",
-			ignoreCase: true,
-			enabled:    true,
-			want:       paint("todo") + " " + paint("ToDo") + " " + paint("TODO"),
-		},
-		{
-			name:    "case-sensitive skips wrong case",
-			content: "todo TODO",
-			keyword: "TODO",
-			enabled: true,
-			want:    "todo " + paint("TODO"),
-		},
-		{
-			// ToLower("İ") expands (i + combining dot). Old code sliced original
-			// with lowered indices and could panic or corrupt spans.
-			name:       "ignore-case length-changing fold does not panic",
-			content:    "İx",
-			keyword:    "x",
-			ignoreCase: true,
-			enabled:    true,
-			want:       "İ" + paint("x"),
-		},
-		{
-			name:       "ignore-case match after multi-byte rune",
-			content:    "İTODO",
-			keyword:    "todo",
-			ignoreCase: true,
-			enabled:    true,
-			want:       "İ" + paint("TODO"),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := highlight(tt.content, tt.keyword, tt.ignoreCase, tt.enabled)
-			if got != tt.want {
-				t.Errorf("highlight() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestPrinterHighlightOnlyOnHitLine(t *testing.T) {
 	// Force color on for this test regardless of TTY.
-	p := &Printer{Keyword: "HIT", NoColor: false}
+	p := &Printer{}
 	old := color.NoColor
 	color.NoColor = false
 	t.Cleanup(func() { color.NoColor = old })
@@ -394,6 +297,7 @@ func TestPrinterHighlightOnlyOnHitLine(t *testing.T) {
 		Path:    "a.txt",
 		Line:    2,
 		Content: "HIT mid",
+		Spans:   []searcher.Span{{Start: 0, End: 3}},
 		Before:  []string{"before HIT"},
 		After:   []string{"after HIT"},
 	}
@@ -424,104 +328,61 @@ func TestPrinterHighlightOnlyOnHitLine(t *testing.T) {
 	}
 }
 
-func TestHighlightRegex(t *testing.T) {
-	paint := func(s string) string {
-		c := color.New(color.FgRed, color.Bold)
-		c.EnableColor()
-		return c.Sprint(s)
-	}
-
-	re := regexp.MustCompile(`TODO|FIXME`)
-	p := &Printer{Regex: re, NoColor: false}
-	// Force color path even if global NoColor is true.
+func TestPrinterNoColorSkipsHighlight(t *testing.T) {
 	old := color.NoColor
 	color.NoColor = false
 	t.Cleanup(func() { color.NoColor = old })
 
-	got := p.highlightContent("xx TODO yy FIXME zz")
-	want := "xx " + paint("TODO") + " yy " + paint("FIXME") + " zz"
-	if got != want {
-		t.Errorf("highlightContent regex = %q, want %q", got, want)
-	}
-
-	// NoColor must leave content plain even with Regex set.
-	p.NoColor = true
-	if got := p.highlightContent("TODO"); got != "TODO" {
-		t.Errorf("NoColor with Regex = %q, want plain TODO", got)
-	}
-}
-
-func TestHighlightRegexIgnoreCase(t *testing.T) {
-	paint := func(s string) string {
-		c := color.New(color.FgRed, color.Bold)
-		c.EnableColor()
-		return c.Sprint(s)
-	}
-
-	// Case-insensitivity is baked into the compiled pattern (same as searcher).
-	re := regexp.MustCompile(`(?i)todo`)
-	p := &Printer{Regex: re, NoColor: false}
-	old := color.NoColor
-	color.NoColor = false
-	t.Cleanup(func() { color.NoColor = old })
-
-	got := p.highlightContent("todo ToDo TODO")
-	want := paint("todo") + " " + paint("ToDo") + " " + paint("TODO")
-	if got != want {
-		t.Errorf("highlightContent ignore-case regex = %q, want %q", got, want)
-	}
-}
-
-func TestPrinterRegexHighlightOnlyOnHitLine(t *testing.T) {
-	re := regexp.MustCompile(`HIT`)
-	p := &Printer{Regex: re, NoColor: false}
-	old := color.NoColor
-	color.NoColor = false
-	t.Cleanup(func() { color.NoColor = old })
-
+	p := &Printer{NoColor: true}
 	var buf bytes.Buffer
-	m := searcher.Match{
-		Path:    "a.txt",
-		Line:    2,
-		Content: "HIT mid",
-		Before:  []string{"before HIT"},
-		After:   []string{"after HIT"},
-	}
+	m := searcher.Match{Path: "a", Line: 1, Content: "HIT", Spans: []searcher.Span{{Start: 0, End: 3}}}
 	if err := p.WriteMatch(&buf, m); err != nil {
 		t.Fatalf("WriteMatch: %v", err)
+	}
+	if got, want := buf.String(), "a:1:HIT\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestPrinterContextSeparatorWithoutNeighbors(t *testing.T) {
+	// One-line files have no context lines, but grep -C still separates them.
+	p := &Printer{NoColor: true, Context: true}
+	var buf bytes.Buffer
+	for _, path := range []string{"a", "b"} {
+		if err := p.WriteMatch(&buf, searcher.Match{Path: path, Line: 1, Content: "HIT"}); err != nil {
+			t.Fatalf("WriteMatch: %v", err)
+		}
 	}
 	if err := p.Flush(&buf); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
-	got := buf.String()
-
-	painted := func(s string) string {
-		c := color.New(color.FgRed, color.Bold)
-		c.EnableColor()
-		return c.Sprint(s)
-	}("HIT")
-
-	if !strings.Contains(got, painted+" mid") {
-		t.Errorf("hit line missing regex highlight: %q", got)
-	}
-	if strings.Contains(got, "before "+painted) || strings.Contains(got, "after "+painted) {
-		t.Errorf("context lines should not regex-highlight: %q", got)
+	if got, want := buf.String(), "a:1:HIT\n--\nb:1:HIT\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
-func TestHighlightSpans(t *testing.T) {
+func TestHighlight(t *testing.T) {
 	paint := func(s string) string {
 		c := color.New(color.FgRed, color.Bold)
 		c.EnableColor()
 		return c.Sprint(s)
 	}
-
-	got := highlightSpans("abcdef", [][]int{{1, 3}, {4, 5}})
-	want := "a" + paint("bc") + "d" + paint("e") + "f"
-	if got != want {
-		t.Errorf("highlightSpans = %q, want %q", got, want)
+	tests := []struct {
+		name  string
+		spans []searcher.Span
+		want  string
+	}{
+		{"none", nil, "abcdef"},
+		{"two", []searcher.Span{{Start: 1, End: 3}, {Start: 4, End: 5}}, "a" + paint("bc") + "d" + paint("e") + "f"},
+		{"whole line", []searcher.Span{{Start: 0, End: 6}}, paint("abcdef")},
+		{"invalid skipped", []searcher.Span{{Start: 2, End: 2}, {Start: 4, End: 9}}, "abcdef"},
+		{"overlap skipped", []searcher.Span{{Start: 0, End: 3}, {Start: 2, End: 4}}, paint("abc") + "def"},
 	}
-	if highlightSpans("abc", nil) != "abc" {
-		t.Errorf("empty spans should return content")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := highlight("abcdef", tt.spans); got != tt.want {
+				t.Errorf("highlight() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
